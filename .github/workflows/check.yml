@@ -1,0 +1,26 @@
+name: Check Sluice Vault
+on: [push, pull_request]
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: go mod verify
+      - run: npm run check
+      - run: node art/map.mjs && git diff --exit-code -- art/vault.tmj
+      - run: npm test
+      - run: go build ./cmd/server
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser

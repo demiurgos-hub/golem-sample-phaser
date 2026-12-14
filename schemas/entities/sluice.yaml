@@ -1,0 +1,6 @@
+entity: Sluice
+persistent: false
+vars:
+  aperture: { type: float, tag: 1 }
+  motion: { type: int32, tag: 2 }
+  cycle: { type: int32, tag: 3 }

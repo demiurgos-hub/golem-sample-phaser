@@ -1,0 +1,6 @@
+entity: Courier
+persistent: false
+vars:
+  self: { type: bool, tag: 1, visibility: owner }
+  facing: { type: int32, tag: 2 }
+  walking: { type: bool, tag: 3 }

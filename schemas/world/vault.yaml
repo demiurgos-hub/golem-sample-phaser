@@ -1,0 +1,7 @@
+world: Vault
+source:
+  format: tiled
+  file: art/vault.tmj
+  extract:
+    - { name: radius, type: float }
+    - { name: margin, type: float }

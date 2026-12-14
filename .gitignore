@@ -1,0 +1,28 @@
+# Node, Vite and TypeScript
+node_modules/
+web/dist/
+*.tsbuildinfo
+
+# Local Go workspace and build outputs
+/go.work
+/go.work.sum
+/server
+*.exe
+*.test
+
+# Playwright and test coverage
+test-results/
+playwright-report/
+blob-report/
+coverage/
+/coverage.out
+
+# Local configuration and temporary files
+.env
+.env.*
+!.env.example
+.tmp/
+*.log
+/artifacts/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,4 @@
+entity: Sorter
+persistent: false
+vars:
+  blue: { type: bool, tag: 1, sync: once }

@@ -1,0 +1,15 @@
+simulation:
+  dimensions: 2
+proto:
+  package: vault
+  go_package: golem-sample-phaser/internal/synced
+  out: internal/entities.proto
+integrations:
+  go-server:
+    out: internal/synced
+    package: synced
+  js-client:
+    out: web/src/protocol
+  phaser:
+    out: web/src/phaser
+    protocol_import: "../protocol/"

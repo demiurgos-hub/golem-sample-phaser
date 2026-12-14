@@ -1,0 +1,6 @@
+event: Splash
+target: entity
+entity_type: Sluice
+foi_only: true
+fields:
+  cycle: int32

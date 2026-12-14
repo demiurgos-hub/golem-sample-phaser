@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sluice Vault · Golem Dispatch / 01</title>
+  <link rel="icon" href="/insignia.png">
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <main>
+    <div id="game"></div>
+    <header class="plate hud">
+      <img width="36" height="36" src="/insignia.png" alt="">
+      <div><small>GOLEM DISPATCH <b>/ 01</b></small><h1>Sluice Vault</h1></div>
+    </header>
+    <div class="plate" id="link" role="status"><i></i><strong id="state">Connecting…</strong><span id="transport" hidden></span><button hidden id="retry">Retry</button></div>
+    <section class="hud plate" id="inside" hidden>
+      <h2>Inside Golem <small id="count"></small></h2>
+      <canvas id="survey" width="600" height="320" aria-label="Manager members and camera bounds"></canvas>
+      <div id="legend"><span>▭ Camera</span><span id="entry"></span><span id="exit"></span></div>
+      <div id="change"></div>
+      <div id="blue"></div>
+      <dl>
+        <dt>Input</dt><dd id="input">E at either wheel</dd>
+        <dt>Decision</dt><dd id="decision">—</dd>
+        <dt>Sluice</dt><dd id="gate">—</dd>
+        <dt>D-07</dt><dd id="parcel">—</dd>
+        <dt>Crates</dt><dd id="crates">—</dd>
+        <dt>Splash</dt><dd id="effect">None received</dd>
+      </dl>
+    </section>
+    <div id="action" hidden class="hud"><kbd>E</kbd><strong></strong></div>
+    <footer class="plate hud"><span><kbd>WASD</kbd> Move</span><span><kbd>E</kbd> Wheel</span><span><kbd>I</kbd> Inside Golem</span><span><kbd>H</kbd> Hide HUD</span></footer>
+    <div role="alert" id="error" hidden></div>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

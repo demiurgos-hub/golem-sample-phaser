@@ -1,0 +1,4 @@
+entity: ParcelCart
+persistent: false
+vars:
+  progress: { type: float, tag: 1 }

@@ -1,0 +1,26 @@
+{
+  "name": "golem-sample-phaser",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "demo": "npm run build && go run ./cmd/server",
+    "art": "node art/draw.mjs",
+    "build": "vite build web",
+    "check": "tsc --noEmit && go tool golem-bake --check",
+    "test": "go test ./... && node --test tests/*.test.mjs",
+    "test:browser": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "golem-engine": "0.4.0",
+    "golem-phaser": "0.4.0",
+    "phaser": "4.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "24.10.1",
+    "pngjs": "7.0.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.2"
+  }
+}

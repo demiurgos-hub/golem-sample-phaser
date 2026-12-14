@@ -1,0 +1,8 @@
+entity: Crate
+persistent: false
+vars:
+  angle: { type: float, tag: 1 }
+  vx: { type: float, tag: 2 }
+  vy: { type: float, tag: 3 }
+  width: { type: float, tag: 4, sync: once }
+  height: { type: float, tag: 5, sync: once }

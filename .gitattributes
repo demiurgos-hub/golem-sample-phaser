@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.webm binary
+internal/synced/** linguist-generated=true
+internal/entities.proto linguist-generated=true
+web/src/protocol/** linguist-generated=true
+web/src/phaser/** linguist-generated=true

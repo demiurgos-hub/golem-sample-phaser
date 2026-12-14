@@ -1,0 +1,5 @@
+command: OperateWheel
+target: entity
+entity_type: Courier
+fields:
+  station: string

@@ -1,0 +1,5 @@
+event: Decision
+target: session
+fields:
+  result: string
+  cycle: int32

@@ -1,0 +1,261 @@
+:root {
+  --ink: #102832;
+  --ivory: #fff1d0;
+  --sea: #39ccaa;
+  --yellow: #ffb52e;
+  --coral: #f57558;
+  --mono: Consolas, 'Liberation Mono', monospace;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden],
+.hidden .hud,
+.hidden #link.online {
+  display: none !important;
+}
+body {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  background: #06151e;
+  color: var(--ivory);
+  font-family: 'Segoe UI', Arial, sans-serif;
+  user-select: none;
+  overflow: hidden;
+}
+main {
+  width: min(100vw, 177.77778dvh);
+  aspect-ratio: 16/9;
+  position: relative;
+  container-type: inline-size;
+}
+#game,
+#game canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  image-rendering: pixelated;
+}
+#game:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 52% 47%, transparent 42%, #0417293b 80%, #0314259c 112%);
+}
+.plate,
+#action,
+#error {
+  position: absolute;
+  background: rgba(9, 31, 42, 0.96);
+  border: 2px solid #071b25;
+  box-shadow:
+    inset 0 0 0 1px #547074,
+    0 3px 0 #03121a82;
+  border-radius: 0.58cqw;
+}
+header {
+  left: 1.75cqw;
+  top: 1.6cqw;
+  display: flex;
+  align-items: center;
+  padding: 0.88cqw 1.35cqw 0.94cqw 1.12cqw;
+  gap: 1cqw;
+}
+header img {
+  width: 2.55cqw;
+  height: 2.55cqw;
+  image-rendering: pixelated;
+}
+h1,
+h2 {
+  margin: 0;
+  font-weight: 750;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+h1 {
+  font-size: 2.12cqw;
+}
+small {
+  font: bold 0.92cqw var(--mono);
+  letter-spacing: 0.11em;
+  color: var(--sea);
+}
+header small {
+  display: block;
+  margin-bottom: 0.3cqw;
+}
+b {
+  color: #f4c18b;
+}
+#link {
+  top: 1.6cqw;
+  right: 1.75cqw;
+  display: flex;
+  align-items: center;
+  padding: 0.78cqw 1.05cqw;
+  font: 1.1cqw var(--mono);
+  gap: 0.72cqw;
+}
+#link i {
+  width: 0.68cqw;
+  height: 0.68cqw;
+  background: var(--coral);
+  transform: rotate(45deg);
+}
+#link.online i {
+  background: var(--sea);
+  box-shadow: 0 0 0.6cqw #39ccaa88;
+}
+#transport {
+  border-left: 1px solid #577276;
+  padding-left: 0.8cqw;
+  color: #b9d1c9;
+}
+button {
+  color: var(--ink);
+  font: inherit;
+  font-weight: bold;
+  background: var(--ivory);
+  border: none;
+  cursor: pointer;
+}
+footer {
+  bottom: 1.6cqw;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 0.86cqw 0.4cqw;
+  font-size: 1.15cqw;
+  font-weight: 600;
+  white-space: nowrap;
+}
+footer span {
+  padding: 0 1.15cqw;
+  display: flex;
+  align-items: center;
+  gap: 0.56cqw;
+}
+footer span + span {
+  border-left: 1px solid #486068;
+}
+kbd {
+  font: 700 1.08cqw var(--mono);
+  letter-spacing: 0.06em;
+  display: inline-grid;
+  place-items: center;
+  padding: 0.22cqw 0.44cqw;
+  min-width: 1.84cqw;
+  border: 1px solid #82918a;
+  border-bottom-width: 2px;
+  background: #213e47;
+  border-radius: 0.32cqw;
+}
+#action {
+  display: flex;
+  align-items: center;
+  gap: 0.58cqw;
+  transform: translate(-50%, 0);
+  background: var(--yellow);
+  color: var(--ink);
+  font-size: 1.34cqw;
+  padding: 0.52cqw 0.92cqw 0.52cqw 0.64cqw;
+  white-space: nowrap;
+  box-shadow:
+    inset 0 2px #ffdb76,
+    0 0.23cqw #06182388;
+}
+#action:after {
+  content: '';
+  position: absolute;
+  top: -0.55cqw;
+  left: calc(50% - 0.43cqw);
+  width: 0.86cqw;
+  height: 0.86cqw;
+  transform: rotate(45deg);
+  background: inherit;
+  border-left: 2px solid var(--ink);
+  border-top: 2px solid var(--ink);
+}
+#action kbd {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--ivory);
+  font-size: 1.28cqw;
+}
+#action.busy {
+  background: var(--ink);
+  color: var(--ivory);
+  box-shadow: inset 0 0 0 1px #6b989b;
+  padding: 0.62cqw 1cqw;
+}
+.busy kbd {
+  display: none;
+}
+#inside {
+  left: 1.75cqw;
+  top: 8.25cqw;
+  width: 28cqw;
+  padding: 1.16cqw;
+  font: 1.06cqw/1.5 var(--mono);
+  background: #091f2afc;
+}
+h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font:
+    700 1.55cqw 'Segoe UI',
+    Arial,
+    sans-serif;
+}
+#survey {
+  display: block;
+  width: 100%;
+  margin: 0.85cqw 0 0.42cqw;
+  border: 1px solid #34525c;
+}
+#legend {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.96cqw;
+}
+#entry {
+  color: var(--sea);
+}
+#exit {
+  color: #ff9986;
+}
+#change {
+  margin-top: 0.7cqw;
+  color: #c4d2cc;
+}
+#blue {
+  color: #77caff;
+}
+dl {
+  display: grid;
+  grid-template-columns: 6cqw auto;
+  margin: 0.65cqw 0 0;
+  padding-top: 0.7cqw;
+  border-top: 1px solid #34525c;
+  row-gap: 0.3cqw;
+}
+dd {
+  margin: 0;
+  text-align: right;
+}
+dt {
+  color: #a7c3be;
+}
+#error {
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--coral);
+  padding: 1em;
+  font-size: 1.3cqw;
+}
