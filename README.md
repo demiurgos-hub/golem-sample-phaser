@@ -1,21 +1,27 @@
 # Golem Dispatch / 01 — Sluice Vault
 
-![D-07 riding through the opening sluice in Phaser](docs/showcase.png)
+**Sluice Vault** is a multiplayer sample game for [Golem Engine](https://github.com/demiurgos-hub/golem-engine). It pairs a Go server with a Phaser 4 client written in TypeScript.
 
-Golem sends each courier only nearby entities, so you can miss a gate operation and return to see where the cart and four physics-driven mail crates ended up, without replaying the splash.
+![A courier opens the sluice as parcel D-07 rolls through the arch and four crates drift east](docs/showcase.png)
 
-[Watch the ten-second run from the wheel to the sorting bay](docs/route.webm) (silent WebM, two connected couriers).
+**What happens when another player changes a room while you're away?** Golem sends each courier only the entities within their field of interest. Walk back into range and you get the current gate, cart and crate positions. The splash happened while you were away, so you won't see it again.
+
+[Watch the 10-second demo](https://raw.githubusercontent.com/demiurgos-hub/golem-sample-phaser/main/docs/route.webm) · [Try two windows](#two-windows-two-entity-managers) · [Trace the code](#follow-one-press-of-e) · [Golem docs](https://golemengine.dev/docs/)
 
 ## Run locally
 
-Use **Go 1.26+**, **Node 24** with npm and a desktop browser. Run from the repository root with `GOWORK=off` if you have a parent Go workspace. In PowerShell, use `$env:GOWORK = 'off'`. In a POSIX shell, use `export GOWORK=off`.
+You'll need **Go 1.26+**, **Node.js 24** with npm and a desktop browser. The sample includes the generated client and server code, map and art. It uses published Golem packages.
 
 ```sh
+git clone https://github.com/demiurgos-hub/golem-sample-phaser.git
+cd golem-sample-phaser
 npm ci
 npm run demo
 ```
 
-Open [127.0.0.1:8111](http://127.0.0.1:8111/). The command builds the Phaser client and starts the Go host. All generated sources and textures are included. Stop with Ctrl+C.
+Open [127.0.0.1:8111](http://127.0.0.1:8111/) and press **E**. One command builds the Phaser client and starts the Go server. Open the same URL in a second window to join as another courier. Stop the server with Ctrl+C.
+
+If you're inside a parent Go workspace, set `GOWORK=off` before running the commands. Use `$env:GOWORK = 'off'` in PowerShell or `export GOWORK=off` in a POSIX shell.
 
 ## Thirty seconds in the vault
 
@@ -33,17 +39,28 @@ Open [127.0.0.1:8111](http://127.0.0.1:8111/). The command builds the Phaser cli
 
 ## Two windows, two entity managers
 
-Use two windows side by side, with **I** open in both. Leave A by the starting wheel.
+Start with the sluice closed. Place two browser windows side by side and press **I** in both. Leave A by the starting wheel. Each window's **Inside Golem** panel reads the entities its client has actually received.
 
-1. B opens the sluice. Both clients see the same stroke and one splash. Try closing with A while B stands in the middle of the short crossing. A gets **Crossing occupied**.
-2. Walk B right to the blue beetle. With just these two visitors, A should have **7** members (self, gate, cart and four crates) and B **5** (self and four sorters). B's **Crates** row reads **Outside interest**.
-3. With B still away, close and reopen using A. Wait for each stroke to finish. A sees two more splashes. B keeps the last observed gate state and the original splash count.
-4. Bring B back to the east wheel. Compare the positions and angles of the four crates in both windows. B sees **Open**, **East stop** and the new operation number. The splash count stays at one. Use B's wheel. The current reverses for both viewers and each splash count advances exactly once.
-5. Reload a window. A fresh courier joins the current world, with the current gate pose and no historical effects.
+| Try this | In window A | In window B |
+| --- | --- | --- |
+| B opens the sluice. | The gate opens and the splash count reaches 1. | The server confirms **Opening**. B sees the same gate, crates and splash. |
+| B stands on the short crossing. A tries to close. | The server replies **Crossing occupied**. | The crossing stays open. |
+| B walks east to the blue beetle. | **7 members** — A, the gate, the cart and four crates. | **5 members** — B and four sorters. The gate marker disappears. |
+| A closes the sluice while B is away. | The cart returns west, the crates drift west and the splash count reaches 2. | The gate row still says **Last · Open**. The splash count stays at 1. |
+| B walks back to the east wheel. | A can see B again. | B receives **Closed**, **West stop** and the crates' current poses. The splash count is still 1. |
+| B reopens the sluice. | The splash count reaches 3. | The splash count reaches 2. |
 
-The inset reads the generated entity manager. The diamond is you. The ivory rectangle is the camera. An entity enters within **17 tiles** of your feet, then stays until it moves beyond **19 tiles**. That two-tile exit margin prevents repeated spawns near the boundary. The blue ring marks the special sorter only while it is a member. The world geometry remains available throughout.
+This is the difference between **replicated state** and a **scoped event**. The gate's position matters to anyone arriving later. Each splash matters only to nearby players at that instant. Reload either window to join the current scene with a fresh courier and no past splashes.
+
+### Reading the inset
+
+The diamond is you. The ivory rectangle is the camera. Watch the blue sorter appear on the inset before it reaches the screen edge. Golem already sent the entity, so Phaser can draw it as soon as the camera catches up.
+
+The solid circle marks the **17-tile entry radius** around your feet. An entity stays in the client until it crosses the dashed **19-tile exit boundary**. That two-tile margin prevents repeated spawns when you move back and forth near the edge. The static map stays loaded throughout.
 
 ## Follow one press of E
+
+Start in [schemas/](schemas/) to see the network contract, [internal/vault/](internal/vault/) for the Go simulation and [web/src/](web/src/) for Phaser. Golem generates the code that connects them from [golem.yaml](golem.yaml) and the schemas.
 
 | Stage | Code to follow |
 | --- | --- |
