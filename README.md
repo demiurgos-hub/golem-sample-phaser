@@ -1,12 +1,12 @@
 # Golem Dispatch / 01 — Sluice Vault
 
-**Sluice Vault** is a multiplayer sample game for [Golem Engine](https://github.com/demiurgos-hub/golem-engine). It pairs a Go server with a Phaser 4 client written in TypeScript.
+**Sluice Vault** is a multiplayer sample game for [Golem Engine](https://github.com/demiurgos-hub/golem-engine). The Go server validates player actions, simulates the lock and decides which entities each player receives. A Phaser 4 client written in TypeScript brings the depot to life in your browser.
 
 ![A courier opens the sluice as parcel D-07 rolls through the arch and four crates drift east](docs/showcase.png)
 
 **What happens when another player changes a room while you're away?** Golem sends each courier only the entities within their field of interest. Walk back into range and you get the current gate, cart and crate positions. The splash happened while you were away, so you won't see it again.
 
-[Watch the 10-second demo](https://raw.githubusercontent.com/demiurgos-hub/golem-sample-phaser/main/docs/route.webm) · [Try two windows](#two-windows-two-entity-managers) · [Trace the code](#follow-one-press-of-e) · [Golem docs](https://golemengine.dev/docs/)
+[Download the 10-second demo (WebM, 3.5 MB)](https://raw.githubusercontent.com/demiurgos-hub/golem-sample-phaser/main/docs/route.webm) · [Try two windows](#two-windows-two-entity-managers) · [Trace the code](#follow-one-press-of-e) · [Golem docs](https://golemengine.dev/docs/)
 
 ## Run locally
 
@@ -19,7 +19,7 @@ npm ci
 npm run demo
 ```
 
-Open [127.0.0.1:8111](http://127.0.0.1:8111/) and press **E**. One command builds the Phaser client and starts the Go server. Open the same URL in a second window to join as another courier. Stop the server with Ctrl+C.
+`npm run demo` builds the Phaser client and starts the Go server. Open [127.0.0.1:8111](http://127.0.0.1:8111/) and press **E** to open the sluice. Press **I** to see what the server sent you. Open the same URL in a second window to join as another courier. Stop the server with Ctrl+C.
 
 If you're inside a parent Go workspace, set `GOWORK=off` before running the commands. Use `$env:GOWORK = 'off'` in PowerShell or `export GOWORK=off` in a POSIX shell.
 
