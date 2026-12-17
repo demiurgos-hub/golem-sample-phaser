@@ -77,7 +77,7 @@ Start in [schemas/](schemas/) to see the network contract, [internal/vault/](int
 
 ![Inside Golem showing the four moving crates, their collision outlines and velocity arrows](docs/physics.png)
 
-The Go server runs one shared 2D rigid-body simulation using Golem's `collision/cp` adapter v0.4.0. A short off-centre force models the current. Chipmunk resolves impacts, spin, friction and damping in six substeps per 20 Hz tick. The four walls stay on the server. Each crate has a different mass and keeps its pose between strokes.
+The Go server runs one shared 2D rigid-body simulation using Golem's `collision/cp` adapter v0.4.1. A short off-centre force models the current. Chipmunk resolves impacts, spin, friction and damping in six substeps per 20 Hz tick. The four walls stay on the server. Each crate has a different mass and keeps its pose between strokes.
 
 Phaser interpolates each centre and uses the angle in radians to select one of 64 [pixel-art frames](art/sprites.mjs). [water.ts](web/src/water.ts) draws wakes and, with **I** open, the basin boundary and crate footprints. Each arrow shows how far a crate would travel in 0.18 seconds at its current velocity. The **Crates** row reports the count and peak speed among crates in your manager.
 
@@ -98,7 +98,7 @@ The dashed exit ring expands to 21 tiles. Return to the bay and watch the gate s
 
 ## Verify or regenerate
 
-The root module pins Golem Engine and its bake tool at v0.4.0. npm pins `golem-engine` and `golem-phaser` at 0.4.0 and Phaser at 4.3.0. After changing [schemas](schemas/) or [golem.yaml](golem.yaml), run `go tool golem-bake`. Keep [Go](internal/synced/), [protocol reference](internal/entities.proto), [JS](web/src/protocol/) and [Phaser](web/src/phaser/) output together. The baker uses TypeScript from the root install.
+The root module pins Golem Engine and its bake tool at v0.4.1. npm pins `golem-engine` and `golem-phaser` at 0.4.1 and Phaser at 4.3.0. After changing [schemas](schemas/) or [golem.yaml](golem.yaml), run `go tool golem-bake`. Keep [Go](internal/synced/), [protocol reference](internal/entities.proto), [JS](web/src/protocol/) and [Phaser](web/src/phaser/) output together. The baker uses TypeScript from the root install.
 
 ```sh
 npm ci

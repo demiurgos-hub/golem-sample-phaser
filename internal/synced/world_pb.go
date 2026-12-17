@@ -21,7 +21,11 @@ func (m *VaultData) WorldName() string { return "Vault" }
 
 // Marshal encodes the data to protobuf wire format (inner bytes only).
 func (m *VaultData) Marshal() []byte {
-	w := &pb.Writer{}
+	return m.golemAppendMarshal(nil)
+}
+
+func (m *VaultData) golemAppendMarshal(dst []byte) []byte {
+	w := pb.NewWriter(dst)
 	if m.Margin != 0 {
 		w.Tag(1, 5).Float32(m.Margin)
 	}
@@ -99,12 +103,18 @@ func (*WorldUpdate_VaultData) isWorldUpdatePayload() {}
 
 // Marshal encodes the envelope to protobuf wire format.
 func (m *WorldUpdate) Marshal() []byte {
-	w := &pb.Writer{}
+	var _buf [128]byte
+	var _inner []byte
+	var _tag int
 	switch p := m.Payload.(type) {
 	case *WorldUpdate_VaultData:
-		w.Tag(1, 2).Bytes(p.VaultData.Marshal())
+		_tag = 1
+		_inner = p.VaultData.golemAppendMarshal(_buf[:0])
+	default:
+		return nil
 	}
-	return w.Finish()
+	_out := make([]byte, 0, pb.SizeUvarint(uint64(_tag<<3|2))+pb.SizeUvarint(uint64(len(_inner)))+len(_inner))
+	return pb.AppendFramedMessage(_out, _tag, _inner)
 }
 
 // Unmarshal decodes the envelope from protobuf wire format.

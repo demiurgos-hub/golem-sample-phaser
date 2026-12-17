@@ -14,7 +14,16 @@ type DecisionEvent struct {
 
 // Marshal encodes the payload to protobuf wire format.
 func (m *DecisionEvent) Marshal() []byte {
-	w := &pb.Writer{}
+	var _buf [64]byte
+	_out := m.golemAppendMarshal(_buf[:0])
+	if len(_out) == 0 {
+		return nil
+	}
+	return append([]byte(nil), _out...)
+}
+
+func (m *DecisionEvent) golemAppendMarshal(dst []byte) []byte {
+	w := pb.NewWriter(dst)
 	if m.Cycle != 0 {
 		w.Tag(1, 0).Int32(m.Cycle)
 	}
@@ -53,7 +62,16 @@ type SplashEvent struct {
 
 // Marshal encodes the payload to protobuf wire format.
 func (m *SplashEvent) Marshal() []byte {
-	w := &pb.Writer{}
+	var _buf [64]byte
+	_out := m.golemAppendMarshal(_buf[:0])
+	if len(_out) == 0 {
+		return nil
+	}
+	return append([]byte(nil), _out...)
+}
+
+func (m *SplashEvent) golemAppendMarshal(dst []byte) []byte {
+	w := pb.NewWriter(dst)
 	if m.EntityId != 0 {
 		w.Tag(1, 0).Int64(m.EntityId)
 	}
@@ -98,16 +116,28 @@ type ServerEvent_SplashEvent struct{ SplashEvent *SplashEvent }
 
 func (*ServerEvent_SplashEvent) isServerEventPayload() {}
 
+const (
+	_golemEventTagDecisionEvent = 1
+	_golemEventTagSplashEvent   = 2
+)
+
 // Marshal encodes the envelope to protobuf wire format.
 func (m *ServerEvent) Marshal() []byte {
-	w := &pb.Writer{}
+	var _buf [128]byte
+	var _inner []byte
+	var _tag int
 	switch p := m.Payload.(type) {
 	case *ServerEvent_DecisionEvent:
-		w.Tag(1, 2).Bytes(p.DecisionEvent.Marshal())
+		_tag = 1
+		_inner = p.DecisionEvent.golemAppendMarshal(_buf[:0])
 	case *ServerEvent_SplashEvent:
-		w.Tag(2, 2).Bytes(p.SplashEvent.Marshal())
+		_tag = 2
+		_inner = p.SplashEvent.golemAppendMarshal(_buf[:0])
+	default:
+		return nil
 	}
-	return w.Finish()
+	_out := make([]byte, 0, pb.SizeUvarint(uint64(_tag<<3|2))+pb.SizeUvarint(uint64(len(_inner)))+len(_inner))
+	return pb.AppendFramedMessage(_out, _tag, _inner)
 }
 
 // Unmarshal decodes the envelope from protobuf wire format.

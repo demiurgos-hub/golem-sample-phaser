@@ -2,7 +2,9 @@
   "name": "golem-sample-phaser",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "demo": "npm run build && go run ./cmd/server",
     "art": "node art/draw.mjs",
@@ -12,8 +14,8 @@
     "test:browser": "npm run build && playwright test"
   },
   "dependencies": {
-    "golem-engine": "0.4.0",
-    "golem-phaser": "0.4.0",
+    "golem-engine": "0.4.1",
+    "golem-phaser": "0.4.1",
     "phaser": "4.3.0"
   },
   "devDependencies": {

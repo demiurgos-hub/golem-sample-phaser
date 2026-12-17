@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	_sync "sync"
 	"time"
 
 	"github.com/demiurgos-hub/golem-engine/golem"
+	_pb "github.com/demiurgos-hub/golem-engine/golem/pb"
 	"github.com/demiurgos-hub/golem-engine/golem/snapshot"
 )
 
@@ -31,7 +33,7 @@ func NewServer(cfg golem.ServerConfig) (*golem.Server, *Runtime) {
 
 // NewRuntime attaches generated serializers and helpers to srv.
 func NewRuntime(srv *golem.Server) *Runtime {
-	srv.SetRemovalSerializer(MarshalEntityRemoved)
+	srv.SetRemovalAppender(appendEntityRemoved)
 	rt := &Runtime{Server: srv}
 	rt.Commands = NewCommandRouter(srv)
 	rt.Events = NewEventBroadcaster(srv)
@@ -198,6 +200,13 @@ func RegisterSorterWrapper(fn func(*SyncedSorter) golem.Entity) {
 	restoreSorterWrapper = fn
 }
 
+func appendEntityRemoved(dst []byte, entityID int64, revision uint64) []byte {
+	start := len(dst)
+	msg := EntityRemoved{EntityId: entityID, Revision: revision}
+	dst = msg.golemAppendMarshal(append(dst, 0, 0))
+	return _pb.PatchFramedHeader(dst, start, _golemEntityTagEntityRemoved)
+}
+
 // MarshalEntityRemoved returns a serialized EntityUpdate containing an EntityRemoved payload.
 func MarshalEntityRemoved(entityID int64, revision uint64) ([]byte, error) {
 	msg := &EntityUpdate{
@@ -310,11 +319,7 @@ func (r *CommandRouter) Dispatch(senderID int64, data []byte) error {
 	}
 	switch p := msg.Payload.(type) {
 	case *ClientMessage_MoveCommand:
-		owner, ok := r.srv.Owner(p.MoveCommand.EntityId)
-		if !ok || owner != senderID {
-			return nil
-		}
-		raw, ok := r.srv.Get(p.MoveCommand.EntityId)
+		raw, ok := r.srv.OwnedEntity(p.MoveCommand.EntityId, senderID)
 		if !ok {
 			return nil
 		}
@@ -330,11 +335,7 @@ func (r *CommandRouter) Dispatch(senderID int64, data []byte) error {
 			r.onMove(senderID, entity, p.MoveCommand)
 		}
 	case *ClientMessage_OperateWheelCommand:
-		owner, ok := r.srv.Owner(p.OperateWheelCommand.EntityId)
-		if !ok || owner != senderID {
-			return nil
-		}
-		raw, ok := r.srv.Get(p.OperateWheelCommand.EntityId)
+		raw, ok := r.srv.OwnedEntity(p.OperateWheelCommand.EntityId, senderID)
 		if !ok {
 			return nil
 		}
@@ -427,6 +428,13 @@ func (r *CommandRouter) BindAllHandlers(onError CommandErrorHandler) {
 	r.BindReliableOrderedHandler(onError)
 }
 
+var _golemEventBufPool = _sync.Pool{
+	New: func() any {
+		b := make([]byte, 0, 256)
+		return &b
+	},
+}
+
 // EventBroadcaster sends typed server events to connected clients on each
 // event's schema delivery lane, through the server event APIs so space
 // switches keep the events ordered behind their transitions.
@@ -443,18 +451,32 @@ func NewEventBroadcaster(srv *golem.Server) *EventBroadcaster {
 
 // SendDecision sends a Decision event to a single session.
 func (_b *EventBroadcaster) SendDecision(sessionID int64, cycle int32, result string) error {
-	_evt := &DecisionEvent{Cycle: cycle, Result: result}
-	_se := &ServerEvent{Payload: &ServerEvent_DecisionEvent{DecisionEvent: _evt}}
-	return _b.srv.SendServerEvent(sessionID, golem.EventStream, _se.Marshal())
+	_evt := DecisionEvent{Cycle: cycle, Result: result}
+	_bp := _golemEventBufPool.Get().(*[]byte)
+	_inner := _evt.golemAppendMarshal((*_bp)[:0])
+	_n := len(_inner)
+	_env := _pb.AppendFramedMessage(_inner, _golemEventTagDecisionEvent, _inner)
+	_data := _env[_n:]
+	_err := _b.srv.SendServerEvent(sessionID, golem.EventStream, _data)
+	*_bp = _env[:0]
+	_golemEventBufPool.Put(_bp)
+	return _err
 }
 
 // BroadcastSplash sends a Splash event for the given entity.
 // Delivered only to sessions that have the entity in their FOI.
 // Must be called from the game tick goroutine when interest management is active.
 func (_b *EventBroadcaster) BroadcastSplash(entityID int64, cycle int32) error {
-	_evt := &SplashEvent{EntityId: entityID, Cycle: cycle}
-	_se := &ServerEvent{Payload: &ServerEvent_SplashEvent{SplashEvent: _evt}}
-	_data := _se.Marshal()
+	_evt := SplashEvent{EntityId: entityID, Cycle: cycle}
+	_bp := _golemEventBufPool.Get().(*[]byte)
+	_inner := _evt.golemAppendMarshal((*_bp)[:0])
+	_n := len(_inner)
+	_env := _pb.AppendFramedMessage(_inner, _golemEventTagSplashEvent, _inner)
+	_data := _env[_n:]
+	defer func() {
+		*_bp = _env[:0]
+		_golemEventBufPool.Put(_bp)
+	}()
 	for _, _sid := range _b.srv.SessionsKnowing(entityID) {
 		if _err := _b.srv.SendServerEvent(_sid, golem.EventStream, _data); _err != nil {
 			if errors.Is(_err, golem.ErrSessionNotFound) {

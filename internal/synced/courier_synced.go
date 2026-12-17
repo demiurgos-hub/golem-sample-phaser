@@ -2,7 +2,9 @@
 package synced
 
 import (
+	_math "math"
 	"sync"
+	_atomic "sync/atomic"
 
 	"github.com/demiurgos-hub/golem-engine/golem"
 	"github.com/demiurgos-hub/golem-engine/golem/pb"
@@ -23,16 +25,19 @@ const (
 )
 
 type SyncedCourier struct {
-	mu            sync.Mutex
-	entityID      int64
-	posX          float32
-	posY          float32
-	self          bool
-	facing        int32
-	walking       bool
+	mu       sync.Mutex
+	entityID int64
+	posX     float32
+	posY     float32
+	// golem_posXY packs posX and posY for lock-free 2D Position() reads.
+	golem_posXY _atomic.Uint64
+	// Keep position reads beside the lock and dirty mask.
 	dirty         uint64
 	lastFlushMask uint64
 	revision      uint64
+	self          bool
+	facing        int32
+	walking       bool
 	// golem_dirtyHandle tells the registry about the first change since a
 	// flush (see BindDirtyHandle); nil while the registry polls this entity.
 	golem_dirtyHandle *golem.DirtyHandle
@@ -56,7 +61,12 @@ func NewSyncedCourier(posX float32, posY float32, self bool, facing int32, walki
 		_s.entityID = _id
 		break
 	}
+	_s.golem_storePosXY(posX, posY)
 	return _s
+}
+
+func (s *SyncedCourier) golem_storePosXY(_x, _y float32) {
+	s.golem_posXY.Store(uint64(_math.Float32bits(_x)) | uint64(_math.Float32bits(_y))<<32)
 }
 
 func (s *SyncedCourier) EntityID() int64 { return s.entityID }
@@ -132,9 +142,8 @@ func (s *SyncedCourier) IsPersistent() bool { return false }
 
 // Position returns the entity's current 2D world-space coordinates.
 func (s *SyncedCourier) Position() (float32, float32) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.posX, s.posY
+	_xy := s.golem_posXY.Load()
+	return _math.Float32frombits(uint32(_xy)), _math.Float32frombits(uint32(_xy >> 32))
 }
 
 // SetPosition updates the entity's 2D world-space coordinates.
@@ -153,6 +162,7 @@ func (s *SyncedCourier) SetPosition(x, y float32) {
 		changed = true
 	}
 	if changed {
+		s.golem_storePosXY(s.posX, s.posY)
 		s.revision++
 	}
 }
@@ -179,16 +189,14 @@ func (s *SyncedCourier) SetSelf(v bool) {
 }
 
 func (s *SyncedCourier) Facing() int32 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.facing
+	return _atomic.LoadInt32(&s.facing)
 }
 
 func (s *SyncedCourier) SetFacing(v int32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.facing != v {
-		s.facing = v
+		_atomic.StoreInt32(&s.facing, v)
 		s.golem_markDirty(courierFieldFacing)
 		s.revision++
 	}
@@ -266,49 +274,294 @@ func (s *SyncedCourier) FullState() *CourierState {
 	}
 }
 
+// Golem_DirectFlushSelf returns the concrete *SyncedCourier pointer so the
+// registry enables direct slab flushing only when this entity is not wrapped
+// by an outer type that may override FlushUpdate.
+func (s *SyncedCourier) Golem_DirectFlushSelf() any { return s }
+
+// golem_appendDeltaLocked appends an EntityUpdate carrying CourierDelta for
+// mask directly into dst without intermediate delta/envelope allocations.
+// Caller holds s.mu.
+func (s *SyncedCourier) golem_appendDeltaLocked(_dst []byte, _mask uint64) []byte {
+	const _max = 68
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := _start + 2
+	if s.entityID != 0 {
+		_b[_p] = 0x08
+		_p = pb.PutInt64(_b, _p+1, s.entityID)
+	}
+	if _mask&courierFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&courierFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if s.revision != 0 {
+		_b[_p] = 0xc0
+		_b[_p+1] = 0x3e
+		_p = pb.PutUint64(_b, _p+2, s.revision)
+	}
+	if _mask&courierFieldSelf != 0 {
+		_b[_p] = 0x20
+		_p = pb.PutBool(_b, _p+1, s.self)
+	}
+	if _mask&courierFieldFacing != 0 {
+		_b[_p] = 0x28
+		_p = pb.PutInt32(_b, _p+1, s.facing)
+	}
+	if _mask&courierFieldWalking != 0 {
+		_b[_p] = 0x30
+		_p = pb.PutBool(_b, _p+1, s.walking)
+	}
+	_n := _p - (_start + 2)
+	if _golemEntityTagCourierDelta < 16 && _n < 0x80 {
+		_b[_start] = byte((_golemEntityTagCourierDelta&15)<<3 | 2)
+		_b[_start+1] = byte(_n)
+		_dst = _b[:_p]
+	} else {
+		_dst = pb.PatchFramedHeader(_b[:_p], _start, _golemEntityTagCourierDelta)
+	}
+	return _dst
+}
+
+// Golem_AppendFlushUpdate flushes dirty fields directly into dst and returns
+// the extended slice and flushed field mask (0 if nothing changed).
+// Only the registry may pass its currently dequeued handle.
+func (s *SyncedCourier) Golem_AppendFlushUpdate(_dst []byte, _queued *golem.DirtyHandle) ([]byte, uint64, error) {
+	s.mu.Lock()
+	_mask := s.dirty
+	s.lastFlushMask = _mask
+	s.dirty = 0
+	if _mask == 0 {
+		if _queued != nil && _queued == s.golem_dirtyHandle {
+			_queued.ClearQueued()
+		}
+		s.mu.Unlock()
+		return _dst, 0, nil
+	}
+	const _max = 68
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := _start + 2
+	if s.entityID != 0 {
+		_b[_p] = 0x08
+		_p = pb.PutInt64(_b, _p+1, s.entityID)
+	}
+	if _mask&courierFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&courierFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if s.revision != 0 {
+		_b[_p] = 0xc0
+		_b[_p+1] = 0x3e
+		_p = pb.PutUint64(_b, _p+2, s.revision)
+	}
+	if _mask&courierFieldSelf != 0 {
+		_b[_p] = 0x20
+		_p = pb.PutBool(_b, _p+1, s.self)
+	}
+	if _mask&courierFieldFacing != 0 {
+		_b[_p] = 0x28
+		_p = pb.PutInt32(_b, _p+1, s.facing)
+	}
+	if _mask&courierFieldWalking != 0 {
+		_b[_p] = 0x30
+		_p = pb.PutBool(_b, _p+1, s.walking)
+	}
+	_n := _p - (_start + 2)
+	if _golemEntityTagCourierDelta < 16 && _n < 0x80 {
+		_b[_start] = byte((_golemEntityTagCourierDelta&15)<<3 | 2)
+		_b[_start+1] = byte(_n)
+		_dst = _b[:_p]
+	} else {
+		_dst = pb.PatchFramedHeader(_b[:_p], _start, _golemEntityTagCourierDelta)
+	}
+	s.mu.Unlock()
+	return _dst, _mask, nil
+}
+
+// Golem_AppendDeltaMask appends an EntityUpdate delta for the current values
+// selected by mask directly into dst.
+func (s *SyncedCourier) Golem_AppendDeltaMask(_dst []byte, _mask uint64) ([]byte, error) {
+	if _mask == 0 {
+		return _dst, nil
+	}
+	s.mu.Lock()
+	_dst = s.golem_appendDeltaLocked(_dst, _mask)
+	s.mu.Unlock()
+	return _dst, nil
+}
+
 func (s *SyncedCourier) FlushUpdate() ([]byte, error) {
-	d := s.FlushDelta()
-	if d == nil {
-		return nil, nil
+	var _buf [128]byte
+	_out, _mask, _err := s.Golem_AppendFlushUpdate(_buf[:0], nil)
+	if _err != nil || _mask == 0 {
+		return nil, _err
 	}
-	msg := &EntityUpdate{
-		Payload: &EntityUpdate_CourierDelta{CourierDelta: d},
-	}
-	return msg.Marshal(), nil
+	return append([]byte(nil), _out...), nil
 }
 
 // MarshalDeltaMask returns an EntityUpdate delta for the current values in mask.
 func (s *SyncedCourier) MarshalDeltaMask(mask uint64) ([]byte, error) {
-	s.mu.Lock()
-	d := s.deltaFromMaskLocked(mask)
-	s.mu.Unlock()
-	if d == nil {
+	if mask == 0 {
 		return nil, nil
 	}
-	msg := &EntityUpdate{
-		Payload: &EntityUpdate_CourierDelta{CourierDelta: d},
+	var _buf [128]byte
+	_out, _err := s.Golem_AppendDeltaMask(_buf[:0], mask)
+	if _err != nil || len(_out) == 0 {
+		return nil, _err
 	}
-	return msg.Marshal(), nil
+	return append([]byte(nil), _out...), nil
+}
+
+// golem_appendCompactDeltaLocked appends a compact datagram record for mask
+// directly into dst without intermediate delta struct or slice allocations.
+// Caller holds s.mu.
+func (s *SyncedCourier) golem_appendCompactDeltaLocked(_dst []byte, _mask uint64) []byte {
+	const _max = 55
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := pb.PutInt64(_b, _start, s.entityID)
+	_p = pb.PutUint64(_b, _p, s.revision)
+	_p = pb.PutUint64(_b, _p, _mask)
+	if _mask&courierFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&courierFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if _mask&courierFieldSelf != 0 {
+		_b[_p] = 0x20
+		_p = pb.PutBool(_b, _p+1, s.self)
+	}
+	if _mask&courierFieldFacing != 0 {
+		_b[_p] = 0x28
+		_p = pb.PutInt32(_b, _p+1, s.facing)
+	}
+	if _mask&courierFieldWalking != 0 {
+		_b[_p] = 0x30
+		_p = pb.PutBool(_b, _p+1, s.walking)
+	}
+	_dst = _b[:_p]
+	return _dst
+}
+
+// Golem_AppendCompactFlushUpdate flushes dirty fields directly into dst as a
+// compact datagram record and returns the extended slice and flushed mask
+// (0 if nothing changed). Only the registry may pass its dequeued handle.
+func (s *SyncedCourier) Golem_AppendCompactFlushUpdate(_dst []byte, _queued *golem.DirtyHandle) ([]byte, uint64, error) {
+	s.mu.Lock()
+	_mask := s.dirty
+	s.lastFlushMask = _mask
+	s.dirty = 0
+	if _mask == 0 {
+		if _queued != nil && _queued == s.golem_dirtyHandle {
+			_queued.ClearQueued()
+		}
+		s.mu.Unlock()
+		return _dst, 0, nil
+	}
+	const _max = 55
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := pb.PutInt64(_b, _start, s.entityID)
+	_p = pb.PutUint64(_b, _p, s.revision)
+	_p = pb.PutUint64(_b, _p, _mask)
+	if _mask&courierFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&courierFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if _mask&courierFieldSelf != 0 {
+		_b[_p] = 0x20
+		_p = pb.PutBool(_b, _p+1, s.self)
+	}
+	if _mask&courierFieldFacing != 0 {
+		_b[_p] = 0x28
+		_p = pb.PutInt32(_b, _p+1, s.facing)
+	}
+	if _mask&courierFieldWalking != 0 {
+		_b[_p] = 0x30
+		_p = pb.PutBool(_b, _p+1, s.walking)
+	}
+	_dst = _b[:_p]
+	s.mu.Unlock()
+	return _dst, _mask, nil
+}
+
+// Golem_AppendCompactDeltaMask appends a compact datagram record for the
+// current values selected by mask directly into dst.
+func (s *SyncedCourier) Golem_AppendCompactDeltaMask(_dst []byte, _mask uint64) ([]byte, error) {
+	if _mask == 0 {
+		return _dst, nil
+	}
+	s.mu.Lock()
+	_dst = s.golem_appendCompactDeltaLocked(_dst, _mask)
+	s.mu.Unlock()
+	return _dst, nil
 }
 
 // MarshalCompactDeltaMask returns a compact datagram record for current values in mask.
 func (s *SyncedCourier) MarshalCompactDeltaMask(mask uint64) ([]byte, error) {
-	s.mu.Lock()
-	d := s.deltaFromMaskLocked(mask)
-	entityID := s.entityID
-	revision := s.revision
-	s.mu.Unlock()
-	if d == nil {
+	if mask == 0 {
 		return nil, nil
 	}
-	d.EntityId = 0
-	d.Revision = 0
-	w := &pb.Writer{}
-	w.Int64(entityID)
-	w.Uint64(revision)
-	w.Uint64(mask)
-	w.Raw(d.Marshal())
-	return w.Finish(), nil
+	var _buf [128]byte
+	_out, _err := s.Golem_AppendCompactDeltaMask(_buf[:0], mask)
+	if _err != nil || len(_out) == 0 {
+		return nil, _err
+	}
+	return append([]byte(nil), _out...), nil
+}
+
+// Golem_AppendFullUpdate appends the requested view to a replication buffer.
+func (s *SyncedCourier) Golem_AppendFullUpdate(_dst []byte, _public bool) []byte {
+	var st *CourierState
+	s.mu.Lock()
+	if _public {
+		st = &CourierState{
+			EntityId: s.entityID,
+			PosX:     s.posX,
+			PosY:     s.posY,
+			Revision: s.revision,
+			Facing:   s.facing,
+			Walking:  s.walking,
+		}
+	} else {
+		st = &CourierState{
+			EntityId: s.entityID,
+			PosX:     s.posX,
+			PosY:     s.posY,
+			Revision: s.revision,
+			Self:     s.self,
+			Facing:   s.facing,
+			Walking:  s.walking,
+		}
+	}
+	s.mu.Unlock()
+	_start := len(_dst)
+	_dst = st.golemAppendMarshal(append(_dst, 0, 0))
+	return pb.PatchFramedHeader(_dst, _start, _golemEntityTagCourierState)
 }
 
 func (s *SyncedCourier) FullUpdate() ([]byte, error) {
@@ -354,9 +607,10 @@ func (s *SyncedCourier) ApplyState(st *CourierState) {
 	s.entityID = st.EntityId
 	s.posX = st.PosX
 	s.posY = st.PosY
+	s.golem_storePosXY(st.PosX, st.PosY)
 	s.revision = st.Revision
 	s.self = st.Self
-	s.facing = st.Facing
+	_atomic.StoreInt32(&s.facing, st.Facing)
 	s.walking = st.Walking
 	s.dirty = 0
 	s.lastFlushMask = 0

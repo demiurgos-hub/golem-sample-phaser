@@ -2,7 +2,9 @@
 package synced
 
 import (
+	_math "math"
 	"sync"
+	_atomic "sync/atomic"
 
 	"github.com/demiurgos-hub/golem-engine/golem"
 	"github.com/demiurgos-hub/golem-engine/golem/pb"
@@ -21,18 +23,21 @@ const (
 )
 
 type SyncedCrate struct {
-	mu            sync.Mutex
-	entityID      int64
-	posX          float32
-	posY          float32
+	mu       sync.Mutex
+	entityID int64
+	posX     float32
+	posY     float32
+	// golem_posXY packs posX and posY for lock-free 2D Position() reads.
+	golem_posXY _atomic.Uint64
+	// Keep position reads beside the lock and dirty mask.
+	dirty         uint64
+	lastFlushMask uint64
+	revision      uint64
 	angle         float32
 	vx            float32
 	vy            float32
 	width         float32
 	height        float32
-	dirty         uint64
-	lastFlushMask uint64
-	revision      uint64
 	// golem_dirtyHandle tells the registry about the first change since a
 	// flush (see BindDirtyHandle); nil while the registry polls this entity.
 	golem_dirtyHandle *golem.DirtyHandle
@@ -58,7 +63,12 @@ func NewSyncedCrate(posX float32, posY float32, angle float32, vx float32, vy fl
 		_s.entityID = _id
 		break
 	}
+	_s.golem_storePosXY(posX, posY)
 	return _s
+}
+
+func (s *SyncedCrate) golem_storePosXY(_x, _y float32) {
+	s.golem_posXY.Store(uint64(_math.Float32bits(_x)) | uint64(_math.Float32bits(_y))<<32)
 }
 
 func (s *SyncedCrate) EntityID() int64 { return s.entityID }
@@ -134,9 +144,8 @@ func (s *SyncedCrate) IsPersistent() bool { return false }
 
 // Position returns the entity's current 2D world-space coordinates.
 func (s *SyncedCrate) Position() (float32, float32) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.posX, s.posY
+	_xy := s.golem_posXY.Load()
+	return _math.Float32frombits(uint32(_xy)), _math.Float32frombits(uint32(_xy >> 32))
 }
 
 // SetPosition updates the entity's 2D world-space coordinates.
@@ -155,6 +164,7 @@ func (s *SyncedCrate) SetPosition(x, y float32) {
 		changed = true
 	}
 	if changed {
+		s.golem_storePosXY(s.posX, s.posY)
 		s.revision++
 	}
 }
@@ -282,49 +292,285 @@ func (s *SyncedCrate) FullState() *CrateState {
 	}
 }
 
+// Golem_DirectFlushSelf returns the concrete *SyncedCrate pointer so the
+// registry enables direct slab flushing only when this entity is not wrapped
+// by an outer type that may override FlushUpdate.
+func (s *SyncedCrate) Golem_DirectFlushSelf() any { return s }
+
+// golem_appendDeltaLocked appends an EntityUpdate carrying CrateDelta for
+// mask directly into dst without intermediate delta/envelope allocations.
+// Caller holds s.mu.
+func (s *SyncedCrate) golem_appendDeltaLocked(_dst []byte, _mask uint64) []byte {
+	const _max = 68
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := _start + 2
+	if s.entityID != 0 {
+		_b[_p] = 0x08
+		_p = pb.PutInt64(_b, _p+1, s.entityID)
+	}
+	if _mask&crateFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&crateFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if s.revision != 0 {
+		_b[_p] = 0xc0
+		_b[_p+1] = 0x3e
+		_p = pb.PutUint64(_b, _p+2, s.revision)
+	}
+	if _mask&crateFieldAngle != 0 {
+		_b[_p] = 0x25
+		_p = pb.PutFloat32(_b, _p+1, s.angle)
+	}
+	if _mask&crateFieldVx != 0 {
+		_b[_p] = 0x2d
+		_p = pb.PutFloat32(_b, _p+1, s.vx)
+	}
+	if _mask&crateFieldVy != 0 {
+		_b[_p] = 0x35
+		_p = pb.PutFloat32(_b, _p+1, s.vy)
+	}
+	_n := _p - (_start + 2)
+	if _golemEntityTagCrateDelta < 16 && _n < 0x80 {
+		_b[_start] = byte((_golemEntityTagCrateDelta&15)<<3 | 2)
+		_b[_start+1] = byte(_n)
+		_dst = _b[:_p]
+	} else {
+		_dst = pb.PatchFramedHeader(_b[:_p], _start, _golemEntityTagCrateDelta)
+	}
+	return _dst
+}
+
+// Golem_AppendFlushUpdate flushes dirty fields directly into dst and returns
+// the extended slice and flushed field mask (0 if nothing changed).
+// Only the registry may pass its currently dequeued handle.
+func (s *SyncedCrate) Golem_AppendFlushUpdate(_dst []byte, _queued *golem.DirtyHandle) ([]byte, uint64, error) {
+	s.mu.Lock()
+	_mask := s.dirty
+	s.lastFlushMask = _mask
+	s.dirty = 0
+	if _mask == 0 {
+		if _queued != nil && _queued == s.golem_dirtyHandle {
+			_queued.ClearQueued()
+		}
+		s.mu.Unlock()
+		return _dst, 0, nil
+	}
+	const _max = 68
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := _start + 2
+	if s.entityID != 0 {
+		_b[_p] = 0x08
+		_p = pb.PutInt64(_b, _p+1, s.entityID)
+	}
+	if _mask&crateFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&crateFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if s.revision != 0 {
+		_b[_p] = 0xc0
+		_b[_p+1] = 0x3e
+		_p = pb.PutUint64(_b, _p+2, s.revision)
+	}
+	if _mask&crateFieldAngle != 0 {
+		_b[_p] = 0x25
+		_p = pb.PutFloat32(_b, _p+1, s.angle)
+	}
+	if _mask&crateFieldVx != 0 {
+		_b[_p] = 0x2d
+		_p = pb.PutFloat32(_b, _p+1, s.vx)
+	}
+	if _mask&crateFieldVy != 0 {
+		_b[_p] = 0x35
+		_p = pb.PutFloat32(_b, _p+1, s.vy)
+	}
+	_n := _p - (_start + 2)
+	if _golemEntityTagCrateDelta < 16 && _n < 0x80 {
+		_b[_start] = byte((_golemEntityTagCrateDelta&15)<<3 | 2)
+		_b[_start+1] = byte(_n)
+		_dst = _b[:_p]
+	} else {
+		_dst = pb.PatchFramedHeader(_b[:_p], _start, _golemEntityTagCrateDelta)
+	}
+	s.mu.Unlock()
+	return _dst, _mask, nil
+}
+
+// Golem_AppendDeltaMask appends an EntityUpdate delta for the current values
+// selected by mask directly into dst.
+func (s *SyncedCrate) Golem_AppendDeltaMask(_dst []byte, _mask uint64) ([]byte, error) {
+	if _mask == 0 {
+		return _dst, nil
+	}
+	s.mu.Lock()
+	_dst = s.golem_appendDeltaLocked(_dst, _mask)
+	s.mu.Unlock()
+	return _dst, nil
+}
+
 func (s *SyncedCrate) FlushUpdate() ([]byte, error) {
-	d := s.FlushDelta()
-	if d == nil {
-		return nil, nil
+	var _buf [128]byte
+	_out, _mask, _err := s.Golem_AppendFlushUpdate(_buf[:0], nil)
+	if _err != nil || _mask == 0 {
+		return nil, _err
 	}
-	msg := &EntityUpdate{
-		Payload: &EntityUpdate_CrateDelta{CrateDelta: d},
-	}
-	return msg.Marshal(), nil
+	return append([]byte(nil), _out...), nil
 }
 
 // MarshalDeltaMask returns an EntityUpdate delta for the current values in mask.
 func (s *SyncedCrate) MarshalDeltaMask(mask uint64) ([]byte, error) {
-	s.mu.Lock()
-	d := s.deltaFromMaskLocked(mask)
-	s.mu.Unlock()
-	if d == nil {
+	if mask == 0 {
 		return nil, nil
 	}
-	msg := &EntityUpdate{
-		Payload: &EntityUpdate_CrateDelta{CrateDelta: d},
+	var _buf [128]byte
+	_out, _err := s.Golem_AppendDeltaMask(_buf[:0], mask)
+	if _err != nil || len(_out) == 0 {
+		return nil, _err
 	}
-	return msg.Marshal(), nil
+	return append([]byte(nil), _out...), nil
+}
+
+// golem_appendCompactDeltaLocked appends a compact datagram record for mask
+// directly into dst without intermediate delta struct or slice allocations.
+// Caller holds s.mu.
+func (s *SyncedCrate) golem_appendCompactDeltaLocked(_dst []byte, _mask uint64) []byte {
+	const _max = 55
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := pb.PutInt64(_b, _start, s.entityID)
+	_p = pb.PutUint64(_b, _p, s.revision)
+	_p = pb.PutUint64(_b, _p, _mask)
+	if _mask&crateFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&crateFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if _mask&crateFieldAngle != 0 {
+		_b[_p] = 0x25
+		_p = pb.PutFloat32(_b, _p+1, s.angle)
+	}
+	if _mask&crateFieldVx != 0 {
+		_b[_p] = 0x2d
+		_p = pb.PutFloat32(_b, _p+1, s.vx)
+	}
+	if _mask&crateFieldVy != 0 {
+		_b[_p] = 0x35
+		_p = pb.PutFloat32(_b, _p+1, s.vy)
+	}
+	_dst = _b[:_p]
+	return _dst
+}
+
+// Golem_AppendCompactFlushUpdate flushes dirty fields directly into dst as a
+// compact datagram record and returns the extended slice and flushed mask
+// (0 if nothing changed). Only the registry may pass its dequeued handle.
+func (s *SyncedCrate) Golem_AppendCompactFlushUpdate(_dst []byte, _queued *golem.DirtyHandle) ([]byte, uint64, error) {
+	s.mu.Lock()
+	_mask := s.dirty
+	s.lastFlushMask = _mask
+	s.dirty = 0
+	if _mask == 0 {
+		if _queued != nil && _queued == s.golem_dirtyHandle {
+			_queued.ClearQueued()
+		}
+		s.mu.Unlock()
+		return _dst, 0, nil
+	}
+	const _max = 55
+	_dst = pb.Grow(_dst, _max)
+	_start := len(_dst)
+	_b := _dst[:_start+_max]
+	_ = _b[_start+_max-1]
+	_p := pb.PutInt64(_b, _start, s.entityID)
+	_p = pb.PutUint64(_b, _p, s.revision)
+	_p = pb.PutUint64(_b, _p, _mask)
+	if _mask&crateFieldPosX != 0 {
+		_b[_p] = 0x15
+		_p = pb.PutFloat32(_b, _p+1, s.posX)
+	}
+	if _mask&crateFieldPosY != 0 {
+		_b[_p] = 0x1d
+		_p = pb.PutFloat32(_b, _p+1, s.posY)
+	}
+	if _mask&crateFieldAngle != 0 {
+		_b[_p] = 0x25
+		_p = pb.PutFloat32(_b, _p+1, s.angle)
+	}
+	if _mask&crateFieldVx != 0 {
+		_b[_p] = 0x2d
+		_p = pb.PutFloat32(_b, _p+1, s.vx)
+	}
+	if _mask&crateFieldVy != 0 {
+		_b[_p] = 0x35
+		_p = pb.PutFloat32(_b, _p+1, s.vy)
+	}
+	_dst = _b[:_p]
+	s.mu.Unlock()
+	return _dst, _mask, nil
+}
+
+// Golem_AppendCompactDeltaMask appends a compact datagram record for the
+// current values selected by mask directly into dst.
+func (s *SyncedCrate) Golem_AppendCompactDeltaMask(_dst []byte, _mask uint64) ([]byte, error) {
+	if _mask == 0 {
+		return _dst, nil
+	}
+	s.mu.Lock()
+	_dst = s.golem_appendCompactDeltaLocked(_dst, _mask)
+	s.mu.Unlock()
+	return _dst, nil
 }
 
 // MarshalCompactDeltaMask returns a compact datagram record for current values in mask.
 func (s *SyncedCrate) MarshalCompactDeltaMask(mask uint64) ([]byte, error) {
-	s.mu.Lock()
-	d := s.deltaFromMaskLocked(mask)
-	entityID := s.entityID
-	revision := s.revision
-	s.mu.Unlock()
-	if d == nil {
+	if mask == 0 {
 		return nil, nil
 	}
-	d.EntityId = 0
-	d.Revision = 0
-	w := &pb.Writer{}
-	w.Int64(entityID)
-	w.Uint64(revision)
-	w.Uint64(mask)
-	w.Raw(d.Marshal())
-	return w.Finish(), nil
+	var _buf [128]byte
+	_out, _err := s.Golem_AppendCompactDeltaMask(_buf[:0], mask)
+	if _err != nil || len(_out) == 0 {
+		return nil, _err
+	}
+	return append([]byte(nil), _out...), nil
+}
+
+// Golem_AppendFullUpdate appends the requested view to a replication buffer.
+func (s *SyncedCrate) Golem_AppendFullUpdate(_dst []byte, _public bool) []byte {
+	var st *CrateState
+	s.mu.Lock()
+	st = &CrateState{
+		EntityId: s.entityID,
+		PosX:     s.posX,
+		PosY:     s.posY,
+		Revision: s.revision,
+		Angle:    s.angle,
+		Vx:       s.vx,
+		Vy:       s.vy,
+		Width:    s.width,
+		Height:   s.height,
+	}
+	s.mu.Unlock()
+	_start := len(_dst)
+	_dst = st.golemAppendMarshal(append(_dst, 0, 0))
+	return pb.PatchFramedHeader(_dst, _start, _golemEntityTagCrateState)
 }
 
 func (s *SyncedCrate) FullUpdate() ([]byte, error) {
@@ -343,6 +589,7 @@ func (s *SyncedCrate) ApplyState(st *CrateState) {
 	s.entityID = st.EntityId
 	s.posX = st.PosX
 	s.posY = st.PosY
+	s.golem_storePosXY(st.PosX, st.PosY)
 	s.revision = st.Revision
 	s.angle = st.Angle
 	s.vx = st.Vx
